@@ -1,0 +1,303 @@
+// ============================================
+// THE ATLANTIC POST — Prisma Schema
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth (NextAuth) ──────────────────────
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Users ────────────────────────────────
+model User {
+  id                   String           @id @default(cuid())
+  name                 String?
+  email                String?          @unique
+  emailVerified        DateTime?
+  image                String?
+  hashedPassword       String?
+  role                 UserRole         @default(reader)
+  bio                  String?          @db.Text
+  slug                 String?          @unique
+  twitter              String?
+  instagram            String?
+  linkedin             String?
+  website              String?
+  subscription         SubscriptionPlan @default(free)
+  subscriptionExpiresAt DateTime?
+  stripeCustomerId     String?          @unique
+  preferredRegionId    String?
+  articlesReadThisMonth Int             @default(0)
+  lastArticleCountReset DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  // Relations
+  accounts             Account[]
+  sessions             Session[]
+  articles             Article[]        @relation("ArticleAuthor")
+  preferredRegion      Region?          @relation(fields: [preferredRegionId], references: [id])
+  savedArticles        SavedArticle[]
+  newsletterSubs       NewsletterSubscriber[]
+}
+
+enum UserRole {
+  reader
+  reporter
+  editor
+  admin
+}
+
+enum SubscriptionPlan {
+  free
+  atlantic_plus
+  atlantic_pro
+}
+
+// ─── Regions ──────────────────────────────
+model Region {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  state       String    @unique // SC, PR, RS etc.
+  description String?   @db.Text
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  // Relations
+  articles    Article[]
+  users       User[]
+  newsletterSubs NewsletterSubscriber[]
+}
+
+// ─── Categories ───────────────────────────
+model Category {
+  id          String     @id @default(cuid())
+  name        String
+  slug        String     @unique
+  description String?    @db.Text
+  color       String?
+  icon        String?
+  parentId    String?
+  parent      Category?  @relation("CategoryChildren", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryChildren")
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  // Relations
+  articles    Article[]
+}
+
+// ─── Tags ─────────────────────────────────
+model Tag {
+  id        String    @id @default(cuid())
+  name      String
+  slug      String    @unique
+  createdAt DateTime  @default(now())
+  // Relations
+  articles  ArticleTag[]
+}
+
+// ─── Articles ─────────────────────────────
+model Article {
+  id                  String        @id @default(cuid())
+  title               String
+  subtitle            String?
+  slug                String        @unique
+  excerpt             String?       @db.Text
+  content             String        @db.Text
+  coverImage          String?
+  coverImageAlt       String?
+  coverImageCaption   String?
+  status              ArticleStatus @default(draft)
+  tier                ContentTier   @default(public)
+  featured            Boolean       @default(false)
+  breaking            Boolean       @default(false)
+  readingTime         Int?
+  viewCount           Int           @default(0)
+  shareCount          Int           @default(0)
+  publishedAt         DateTime?
+  scheduledFor        DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  // Relations
+  authorId            String
+  author              User          @relation("ArticleAuthor", fields: [authorId], references: [id])
+  categoryId          String
+  category            Category      @relation(fields: [categoryId], references: [id])
+  regionId            String?
+  region              Region?       @relation(fields: [regionId], references: [id])
+  tags                ArticleTag[]
+  seo                 ArticleSEO?
+  savedBy             SavedArticle[]
+  analytics           ArticleAnalytics[]
+
+  @@index([status, publishedAt])
+  @@index([categoryId])
+  @@index([authorId])
+  @@index([regionId])
+  @@index([slug])
+}
+
+enum ArticleStatus {
+  draft
+  review
+  scheduled
+  published
+  archived
+}
+
+enum ContentTier {
+  public
+  limited
+  premium
+}
+
+model ArticleTag {
+  articleId String
+  tagId     String
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, tagId])
+}
+
+// ─── Article SEO ──────────────────────────
+model ArticleSEO {
+  id              String  @id @default(cuid())
+  metaTitle       String?
+  metaDescription String? @db.Text
+  ogTitle         String?
+  ogDescription   String? @db.Text
+  ogImage         String?
+  canonical       String?
+  noIndex         Boolean @default(false)
+  articleId       String  @unique
+  article         Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+}
+
+// ─── Saved Articles ───────────────────────
+model SavedArticle {
+  userId    String
+  articleId String
+  savedAt   DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, articleId])
+}
+
+// ─── Media ────────────────────────────────
+model MediaFile {
+  id           String   @id @default(cuid())
+  url          String
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  width        Int?
+  height       Int?
+  alt          String?
+  caption      String?
+  folder       String?
+  uploadedById String
+  createdAt    DateTime @default(now())
+}
+
+// ─── Newsletter ───────────────────────────
+model NewsletterSubscriber {
+  id        String   @id @default(cuid())
+  email     String
+  name      String?
+  active    Boolean  @default(true)
+  userId    String?
+  regionId  String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+  region    Region?  @relation(fields: [regionId], references: [id])
+
+  @@unique([email, regionId])
+}
+
+// ─── Article Analytics ────────────────────
+model ArticleAnalytics {
+  id             String   @id @default(cuid())
+  articleId      String
+  views          Int      @default(0)
+  uniqueViews    Int      @default(0)
+  avgReadTime    Float    @default(0)
+  completionRate Float    @default(0)
+  shares         Int      @default(0)
+  date           DateTime @default(now()) @db.Date
+  article        Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, date])
+  @@index([articleId])
+}
+
+// ─── Subscription ─────────────────────────
+model Subscription {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  plan                 String
+  status               String
+  stripeSubscriptionId String?  @unique
+  stripePriceId        String?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+// ─── Audit Log ────────────────────────────
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([entityType, entityId])
+}
